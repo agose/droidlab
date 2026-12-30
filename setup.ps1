@@ -16,6 +16,7 @@
 # Overridable env vars: ANDROID_HOME, DROIDLAB_DIR, DROIDLAB_API, SKIP_NDK=1, SKIP_AVD=1
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"   # much faster Invoke-WebRequest for big files
 
 $RepoUrl   = "https://github.com/agose/droidlab.git"
 $SdkRoot   = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $HOME "android-sdk" }
@@ -52,28 +53,55 @@ Step "Host: windows / $arch  ->  system image ABI: $ImgAbi"
 New-Item -ItemType Directory -Force -Path $SdkRoot | Out-Null
 
 # ---------- JDK ----------
+# Locates java under the self-contained JDK dir (handles both this script's own
+# earlier download and a fresh one).
+function Find-JavaHome {
+  $jexe = Get-ChildItem -Path $JdkDir -Recurse -Filter java.exe -ErrorAction SilentlyContinue |
+          Where-Object { $_.FullName -match '\\bin\\java\.exe$' } | Select-Object -First 1
+  if ($jexe) { return (Split-Path (Split-Path $jexe.FullName)) }
+  return $null
+}
+
 Step "Checking JDK (need 17+)"
 $JavaHome = $null
+
+# 1) Already-usable system java?
 if (Have java) {
-  $jv = (java -version 2>&1 | Select-Object -First 1) -replace '.*version "([0-9]+).*','$1'
-  if ([int]$jv -ge 17) { $JavaHome = (Split-Path (Split-Path (Get-Command java).Source)); Ok "system java $jv" }
+  $jv = 0
+  try { $jv = [int](((java -version 2>&1 | Select-Object -First 1) -replace '.*version "([0-9]+).*','$1')) } catch { $jv = 0 }
+  if ($jv -ge 17) { $JavaHome = Split-Path (Split-Path (Get-Command java).Source); Ok "system java $jv" }
 }
-if (-not $JavaHome -and -not (Test-Path (Join-Path $JdkDir "*\bin\java.exe"))) {
-  Warn "no suitable JDK - downloading Temurin $JdkFeature (windows/$AdoptArch)..."
-  Remove-Item -Recurse -Force $JdkDir -ErrorAction SilentlyContinue
-  New-Item -ItemType Directory -Force -Path $JdkDir | Out-Null
-  $aurl = "https://api.adoptium.net/v3/binary/latest/$JdkFeature/ga/windows/$AdoptArch/jdk/hotspot/normal/eclipse"
-  $tmp = Join-Path $env:TEMP "jdk.zip"
-  Invoke-WebRequest -Uri $aurl -OutFile $tmp
-  Expand-Archive -Path $tmp -DestinationPath $JdkDir -Force
-  Ok "Temurin extracted"
-}
+
+# 2) A JDK this script downloaded previously?
+if (-not $JavaHome) { $JavaHome = Find-JavaHome; if ($JavaHome) { Ok "using JDK at $JavaHome" } }
+
+# 3) Download Temurin.
 if (-not $JavaHome) {
-  $jexe = Get-ChildItem -Path $JdkDir -Recurse -Filter java.exe -ErrorAction SilentlyContinue |
-          Where-Object { $_.FullName -match '\\bin\\java.exe$' } | Select-Object -First 1
-  if ($jexe) { $JavaHome = Split-Path (Split-Path $jexe.FullName) }
+  Warn "no suitable JDK - downloading Temurin $JdkFeature (windows/$AdoptArch)..."
+  try {
+    Remove-Item -Recurse -Force $JdkDir -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $JdkDir | Out-Null
+    $aurl = "https://api.adoptium.net/v3/binary/latest/$JdkFeature/ga/windows/$AdoptArch/jdk/hotspot/normal/eclipse"
+    $tmp  = Join-Path $env:TEMP "temurin-jdk.zip"
+    Invoke-WebRequest -Uri $aurl -OutFile $tmp -UseBasicParsing
+    Expand-Archive -Path $tmp -DestinationPath $JdkDir -Force
+    Remove-Item $tmp -ErrorAction SilentlyContinue
+    $JavaHome = Find-JavaHome
+    if ($JavaHome) { Ok "Temurin installed at $JavaHome" }
+  } catch {
+    Warn "automatic JDK download failed: $($_.Exception.Message)"
+  }
 }
-if (-not (Test-Path (Join-Path $JavaHome "bin\java.exe"))) { Die "could not locate java after install" }
+
+# 4) Still nothing -> give the user an actionable manual route (then re-run).
+if (-not $JavaHome -or -not (Test-Path (Join-Path $JavaHome "bin\java.exe"))) {
+  Write-Host ""
+  Write-Host "Could not set up a JDK automatically. Install one, then re-run this script:" -ForegroundColor Red
+  Write-Host "  winget install EclipseAdoptium.Temurin.$JdkFeature.JDK" -ForegroundColor Yellow
+  Write-Host "  (or download the .msi from https://adoptium.net/temurin/releases/?version=$JdkFeature )" -ForegroundColor Yellow
+  Write-Host "After installing, open a NEW PowerShell window and run setup.ps1 again." -ForegroundColor Yellow
+  exit 1
+}
 $env:JAVA_HOME = $JavaHome
 Ok "JAVA_HOME=$JavaHome"
 
