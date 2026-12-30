@@ -64,13 +64,15 @@ def _clang_for(ndk: Path, suffix: str) -> Path | None:
     target = _NDK_TARGET.get(suffix)
     if not target:
         return None
-    # Clang driver names are like: aarch64-linux-android29-clang
-    cand = binroot / f"{target}{_MIN_API}-clang"
-    if cand.exists():
-        return cand
-    # Some NDKs expose unversioned wrapper only.
-    cand2 = binroot / f"{target}-clang"
-    return cand2 if cand2.exists() else None
+    # Clang driver names are like: aarch64-linux-android29-clang.
+    # On Windows the real driver is the .cmd wrapper (the extension-less file is a
+    # shell script that Windows cannot execute -> WinError 193).
+    ext = ".cmd" if system == "Windows" else ""
+    for name in (f"{target}{_MIN_API}-clang{ext}", f"{target}-clang{ext}"):
+        cand = binroot / name
+        if cand.exists():
+            return cand
+    return None
 
 
 def build_su(bin_dir: str, suffixes: list[str] | None = None) -> dict:
@@ -101,6 +103,9 @@ def build_su(bin_dir: str, suffixes: list[str] | None = None) -> dict:
             continue
         out = bin_path / f"su-{suf}"
         cmd = [str(clang), "-static", "-O2", "-s", "-o", str(out), str(src)]
+        # Windows cannot CreateProcess a .cmd/.bat directly; run it through cmd.
+        if platform.system() == "Windows" and str(clang).lower().endswith((".cmd", ".bat")):
+            cmd = ["cmd", "/c", *cmd]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         except (subprocess.TimeoutExpired, FileNotFoundError) as e:

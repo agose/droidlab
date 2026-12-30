@@ -152,10 +152,16 @@ def discover() -> SdkTools:
         cmdline_bins.append(root / "tools" / "bin")
 
     def _find_in_cmdline(name: str) -> Path | None:
+        # sdkmanager/avdmanager are .bat on Windows (NOT .exe); plain on Unix.
+        if platform.system() == "Windows":
+            names = [f"{name}.bat", f"{name}.cmd", f"{name}.exe", name]
+        else:
+            names = [name]
         for b in cmdline_bins:
-            p = b / _exe(name)
-            if p.exists():
-                return p
+            for n in names:
+                p = b / n
+                if p.exists():
+                    return p
         return None
 
     avdmanager = _find_in_cmdline("avdmanager")
