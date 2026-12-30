@@ -190,11 +190,23 @@ class GApps:
         except OSError as e:
             log(f"download lookup failed: {e}")
             return None
-        # Find the .zip asset link in the release page.
-        m = re.search(r'href="(/[^"]+/releases/download/[^"]+\.zip)"', html)
+        # Find the .zip asset link. GitHub lazy-loads release assets, so the
+        # download href is usually absent from the release page itself and must
+        # be read from the /releases/expanded_assets/<tag> fragment.
+        pat = r'href="(/[^"]+/releases/download/[^"]+\.zip)"'
+        m = re.search(pat, html)
+        tag = final.rstrip("/").split("/")[-1]
         if not m:
-            tag = final.rstrip("/").split("/")[-1]
-            log(f"could not find asset link on {final} (tag {tag})")
+            exp = f"https://github.com/{repo}/releases/expanded_assets/{tag}"
+            try:
+                req2 = urllib.request.Request(exp, headers={"User-Agent": "droidlab"})
+                with urllib.request.urlopen(req2, timeout=30) as resp2:
+                    m = re.search(pat, resp2.read().decode(errors="replace"))
+            except OSError as e:
+                log(f"asset lookup failed: {e}")
+                return None
+        if not m:
+            log(f"could not find asset link for tag {tag}")
             return None
         url = "https://github.com" + m.group(1)
         dst = Path(tempfile.mkdtemp(prefix="droidlab_mtg_")) / url.split("/")[-1]
