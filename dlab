@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""DroidLab CLI.
+
+A Genymotion-style Android emulator control surface. The headline feature is a
+faithful root toggle: `root on` physically installs su into the system image,
+`root off` physically removes it from every known path.
+
+Usage:
+  ./dlab doctor                      Check SDK / tools / su binaries
+  ./dlab devices                     List running emulator/device serials
+  ./dlab avds                        List available AVDs
+  ./dlab images                      List installed system images (+ rootable?)
+  ./dlab launch <avd> [--quick|--cold|--none] [--wipe]
+                                     Launch an AVD (default cold, -writable-system)
+  ./dlab stop [serial]               Kill a running emulator
+  ./dlab create <name> <image> [dev] Create a new AVD
+  ./dlab delete <avd>                Delete an AVD
+  ./dlab clone <src> <dst>           Clone an AVD (clean copy)
+  ./dlab snapshot list [serial]      List saved states
+  ./dlab snapshot save <name> [ser]  Save current state
+  ./dlab snapshot load <name> [ser]  Restore a saved state
+  ./dlab snapshot delete <name> [ser] Delete a saved state
+  ./dlab image list                  List downloadable arm64 images
+  ./dlab image install <id>          Download a system image (sdkmanager)
+  ./dlab su build [arm64 x86_64]     Build the su binary via the NDK
+  ./dlab root status [serial]        Show current root state of a device
+  ./dlab root on [serial]            Enable root (install su)
+  ./dlab root off [serial]           Disable root (remove su)
+  ./dlab root verify [serial]        Simulate what a detector would see
+  ./dlab gps <lon> <lat> [serial]    Inject GPS fix
+  ./dlab battery <level> [c|d] [ser] Set battery level + (c)harging/(d)ischarge
+  ./dlab config <avd>                Show editable hardware settings
+  ./dlab config <avd> k=v [k=v...]   Set hardware settings (restart to apply)
+  ./dlab display <WxH> [dpi] [ser]   Live-resize screen (like Genymotion slider)
+  ./dlab ui [--port N] [--no-open]   Launch the web UI
+
+If [serial] is omitted, the single connected device is used.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+# Allow running from anywhere.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from droidlab.adb import Adb  # noqa: E402
+from droidlab.avdconfig import RuntimeDisplay, get_profile, set_values  # noqa: E402
+from droidlab.config import load_settings  # noqa: E402
+from droidlab.emulator import Emulators  # noqa: E402
+from droidlab.features import Features  # noqa: E402
+from droidlab.rootctl import RootControl  # noqa: E402
+from droidlab.sdk import discover, find_java_home, tool_env  # noqa: E402
+from droidlab.subuild import build_su, list_su_binaries  # noqa: E402
+
+
+def _pick_serial(explicit: str | None) -> str:
+    if explicit:
+        return explicit
+    devs = [d for d in Adb().devices() if d.state == "device"]
+    if not devs:
+        sys.exit("No connected device. Launch one: ./dlab launch <avd>")
+    if len(devs) > 1:
+        names = ", ".join(d.serial for d in devs)
+        sys.exit(f"Multiple devices ({names}); pass a serial explicitly.")
+    return devs[0].serial
+
+
+def _print_log(result: dict):
+    for line in result.get("log", []):
+        print("  ·", line)
+
+
+def cmd_doctor(args):
+    sdk = discover()
+    print("Android SDK root:", sdk.root)
+    for name in ("adb", "emulator", "avdmanager", "sdkmanager"):
+        tool = getattr(sdk, name)
+        mark = "OK " if tool else "-- "
+        print(f"  [{mark}] {name:<11} {tool or 'not found'}")
+    jh = find_java_home()
+    print(f"  [{'OK ' if jh else '-- '}] {'java':<11} {jh or 'not found (needed for sdkmanager/avdmanager)'}")
+    sus = list_su_binaries(load_settings()["su_bin_dir"])
+    print("su binaries:", ", ".join(Path(s).name for s in sus) if sus else "none (run: ./dlab su build)")
+
+
+def cmd_devices(args):
+    devs = Adb().devices()
+    if not devs:
+        print("(no devices)")
+        return
+    for d in devs:
+        kind = "emulator" if d.is_emulator else "device"
+        print(f"{d.serial:<22} {d.state:<14} {kind}")
+
+
+def cmd_avds(args):
+    avds = Emulators().list_avds()
+    if not avds:
+        print("(no AVDs) -- create one in Android Studio or: avdmanager create avd ...")
+        return
+    for a in avds:
+        print(f"{a.name:<24} abi={a.abi or '?':<12} device={a.device or '?'}")
+
+
+def cmd_images(args):
+    imgs = Emulators().list_system_images()
+    if not imgs:
+        print("(no system images installed)")
+        return
+    for i in imgs:
+        flag = "rootable" if i.rootable else "LOCKED (playstore/user)"
+        print(f"{i.api:<14} {i.tag:<24} {i.abi:<12} {flag}")
+
+
+def cmd_launch(args):
+    if not args:
+        sys.exit("usage: ./dlab launch <avd> [--quick|--cold|--none] [--wipe]")
+    name = args[0]
+    flags = args[1:]
+    boot_mode = "cold"
+    if "--quick" in flags:
+        boot_mode = "quick"
+    elif "--none" in flags:
+        boot_mode = "none"
+    wipe = "--wipe" in flags
+    res = Emulators().launch(name, boot_mode=boot_mode, wipe=wipe)
+    if res.get("ok"):
+        extra = f" [{boot_mode} boot" + (", wipe" if wipe else "") + "]"
+        print(f"Launched '{name}' (pid {res['pid']}) with -writable-system{extra}.")
+        print("Wait for boot, then: ./dlab root status")
+    else:
+        sys.exit(f"Launch failed: {res.get('error')}")
+
+
+def cmd_stop(args):
+    serial = _pick_serial(args[0] if args else None)
+    r = Emulators().stop(serial)
+    print("Stopped" if r.get("ok") else f"Failed: {r.get('err') or r.get('out')}", serial)
+
+
+def cmd_create(args):
+    if len(args) < 2:
+        sys.exit("usage: ./dlab create <name> <image-id> [device]\n"
+                 "  image-id e.g. system-images;android-35;google_apis;arm64-v8a")
+    device = args[2] if len(args) > 2 else "pixel_7"
+    r = Emulators().create_avd(args[0], args[1], device)
+    if r.get("ok"):
+        print(f"Created AVD '{args[0]}' (device {device}).")
+    else:
+        sys.exit(f"Failed: {r.get('err') or r.get('error')}")
+
+
+def cmd_delete(args):
+    if not args:
+        sys.exit("usage: ./dlab delete <avd>")
+    r = Emulators().delete_avd(args[0])
+    print(f"Deleted '{args[0]}'." if r.get("ok") else f"Failed: {r.get('err')}")
+
+
+def cmd_clone(args):
+    if len(args) < 2:
+        sys.exit("usage: ./dlab clone <src> <dst>")
+    r = Emulators().clone_avd(args[0], args[1])
+    if r.get("ok"):
+        print(f"Cloned '{args[0]}' -> '{args[1]}'.")
+    else:
+        sys.exit(f"Failed: {r.get('error')}")
+
+
+def cmd_snapshot(args):
+    if not args:
+        sys.exit("usage: ./dlab snapshot {list|save|load|delete} [name] [serial]")
+    action = args[0]
+    em = Emulators()
+    if action == "list":
+        serial = _pick_serial(args[1] if len(args) > 1 else None)
+        r = em.snapshot_list(serial)
+        snaps = r.get("snapshots", [])
+        print("Snapshots:", ", ".join(snaps) if snaps else "(none)")
+        return
+    if len(args) < 2:
+        sys.exit(f"usage: ./dlab snapshot {action} <name> [serial]")
+    name = args[1]
+    serial = _pick_serial(args[2] if len(args) > 2 else None)
+    fn = {"save": em.snapshot_save, "load": em.snapshot_load, "delete": em.snapshot_delete}.get(action)
+    if not fn:
+        sys.exit(f"unknown snapshot action: {action}")
+    r = fn(serial, name)
+    print(f"snapshot {action} '{name}':", "OK" if r.get("ok") else (r.get("err") or r.get("out")))
+
+
+def cmd_image(args):
+    if not args:
+        sys.exit("usage: ./dlab image {list|install <id>}")
+    em = Emulators()
+    if args[0] == "list":
+        r = em.list_remote_images()
+        for i in r.get("images", []):
+            print(" ", i)
+        return
+    if args[0] == "install":
+        if len(args) < 2:
+            sys.exit("usage: ./dlab image install <id>")
+        sdkm = str(discover().require("sdkmanager"))
+        import subprocess
+        print(f"Downloading {args[1]} ...")
+        proc = subprocess.run(["/bin/bash", "-lc", f'yes | "{sdkm}" "{args[1]}"'], env=tool_env())
+        sys.exit(proc.returncode)
+    sys.exit(f"unknown image action: {args[0]}")
+
+
+def cmd_su(args):
+    if not args or args[0] != "build":
+        sys.exit("usage: ./dlab su build [arm64 x86_64 ...]")
+    suffixes = args[1:] or None
+    res = build_su(load_settings()["su_bin_dir"], suffixes)
+    if res.get("ok"):
+        print("Built:")
+        for b in res["built"]:
+            print("  ", b)
+    else:
+        print("Build failed:", res.get("error", ""))
+    for err in res.get("errors", []):
+        print("  !", err)
+
+
+def cmd_root(args):
+    if not args:
+        sys.exit("usage: ./dlab root {status|on|off|verify} [serial]")
+    action = args[0]
+    serial = _pick_serial(args[1] if len(args) > 1 else None)
+    rc = RootControl()
+
+    if action == "status":
+        st = rc.status(serial)
+        print(f"Device    : {st.serial}")
+        print(f"build.type: {st.build_type}   abi: {st.abi}")
+        print(f"adbd user : {st.adbd_user}   adb-root supported: {st.adb_root_supported}")
+        print(f"SELinux   : {st.selinux}")
+        print(f"su present: {', '.join(st.present_paths) if st.present_paths else '(none)'}")
+        print(f"su exec   : {'WORKS (uid=0)' if st.exec_works else 'no'}")
+        if st.active:
+            state = "ACTIVE (root usable)"
+        elif st.present_paths:
+            state = "INACTIVE (su files present but not functional)"
+        else:
+            state = "CLEAN (no su)"
+        print(f"==> ROOT  : {state}")
+        for n in st.notes:
+            print("  note:", n)
+    elif action == "on":
+        print(f"Enabling root on {serial} (installing su)...")
+        res = rc.enable(serial)
+        _print_log(res)
+        if res.get("ok"):
+            print("ROOT ON. su at:", ", ".join(res.get("installed_paths", [])))
+        else:
+            sys.exit(f"Failed: {res.get('error')}")
+    elif action == "off":
+        print(f"Disabling root on {serial} (removing su)...")
+        res = rc.disable(serial)
+        _print_log(res)
+        if res.get("ok"):
+            print("ROOT OFF. su removed from:", ", ".join(res.get("removed_paths", [])) or "(already clean)")
+        else:
+            rem = res.get("remaining_paths") or [res.get("error")]
+            sys.exit(f"Incomplete: still present -> {rem}")
+    elif action == "verify":
+        res = rc.verify(serial)
+        checks = res["checks"]
+        verdict = res["verdict"]
+        print("Detection simulation:")
+        print("  su files detected :", checks["su_files_detected"] or "(none)")
+        print("  which su          :", checks["which_su"])
+        print("  su exec uid=0     :", checks["su_exec_uid0"])
+        print("  root packages     :", checks["root_packages"] or "(none)")
+        print("  build.type/tags   :", checks["ro.build.type"], "/", checks["ro.build.tags"])
+        print("  selinux           :", checks["selinux"])
+        print("  model / hardware  :", checks["ro.product.model"], "/", checks["ro.hardware"])
+        print("  --")
+        print("  root detected     :", verdict["root_detected"])
+        print("  emulator detected :", verdict["emulator_detected"])
+        print("  clean of su       :", verdict["clean_of_su"])
+    else:
+        sys.exit(f"unknown root action: {action}")
+
+
+def cmd_gps(args):
+    if len(args) < 2:
+        sys.exit("usage: ./dlab gps <lon> <lat> [serial]")
+    serial = _pick_serial(args[2] if len(args) > 2 else None)
+    res = Features().set_gps(serial, float(args[0]), float(args[1]))
+    print(res.get("detail") or ("ok" if res.get("ok") else "failed"))
+
+
+def cmd_gapps(args):
+    from droidlab.gapps import GApps
+    action = args[0] if args else "status"
+    if action == "status":
+        serial = _pick_serial(args[1] if len(args) > 1 else None)
+        st = GApps().status(serial)
+        print(f"Play Store : {'YES v' + st['play_store_version'] if st['play_store'] else ('STUB only' if st['is_stub'] else 'absent')}")
+        print(f"Play Svcs  : {'yes' if st['play_services'] else 'no'}")
+        print(f"vending    : {st['play_store_path'] or '(none)'}")
+        return
+    if action == "install":
+        zip_path = None
+        rest = args[1:]
+        if rest and rest[0].endswith(".zip"):
+            zip_path = str(Path(rest[0]).resolve()); rest = rest[1:]
+        serial = _pick_serial(rest[0] if rest else None)
+        print(f"Installing Play Store on {serial} (this reboots the device)…")
+        res = GApps().install_play_store(serial, zip_path, log=lambda m: print("  " + str(m)))
+        print(res.get("detail") or ("ok" if res.get("ok") else "failed"))
+        sys.exit(0 if res.get("ok") else 1)
+    sys.exit(f"unknown gapps action: {action}")
+
+
+def cmd_apk(args):
+    if not args or args[0] != "install" or len(args) < 2:
+        sys.exit("usage: ./dlab apk install <file.apk> [serial]")
+    path = args[1]
+    if not Path(path).exists():
+        sys.exit(f"file not found: {path}")
+    serial = _pick_serial(args[2] if len(args) > 2 else None)
+    print(f"Installing {Path(path).name} on {serial}…")
+    res = Features().install_apk(serial, str(Path(path).resolve()))
+    print(res.get("detail") or ("ok" if res.get("ok") else "failed"))
+    sys.exit(0 if res.get("ok") else 1)
+
+
+def cmd_proxy(args):
+    if not args or args[0] not in ("on", "off", "status"):
+        sys.exit("usage: ./dlab proxy on|off|status [serial] [device_port] [host_port]")
+    action = args[0]
+    rest = args[1:]
+    serial = _pick_serial(rest[0] if rest and not rest[0].isdigit() else None)
+    ports = [a for a in rest if a.isdigit()]
+    dport = int(ports[0]) if len(ports) > 0 else 3333
+    hport = int(ports[1]) if len(ports) > 1 else 8080
+    f = Features()
+    if action == "on":
+        res = f.set_proxy(serial, dport, hport)
+    elif action == "off":
+        res = f.clear_proxy(serial, dport)
+    else:
+        res = f.proxy_status(serial)
+    print(json.dumps(res, indent=2) if action == "status" else (res.get("detail") or ""))
+    sys.exit(0 if res.get("ok", True) else 1)
+
+
+def cmd_ca(args):
+    if not args or args[0] not in ("install", "remove", "status"):
+        sys.exit("usage: ./dlab ca install <cert.der|pem> [serial] | ca remove|status [serial]")
+    action = args[0]
+    rest = args[1:]
+    f = Features()
+    if action == "install":
+        if not rest:
+            sys.exit("usage: ./dlab ca install <cert.der|pem> [serial]")
+        cert = rest[0]
+        if not Path(cert).exists():
+            sys.exit(f"file not found: {cert}")
+        serial = _pick_serial(rest[1] if len(rest) > 1 else None)
+        print(f"Installing Burp CA {Path(cert).name} on {serial}…")
+        res = f.install_ca(serial, str(Path(cert).resolve()), log=lambda m: print("  ·", m))
+    elif action == "remove":
+        serial = _pick_serial(rest[0] if rest else None)
+        res = f.remove_ca(serial)
+    else:
+        serial = _pick_serial(rest[0] if rest else None)
+        res = f.ca_status(serial)
+        print(json.dumps(res, indent=2))
+        sys.exit(0)
+    print(res.get("detail") or ("ok" if res.get("ok") else "failed"))
+    sys.exit(0 if res.get("ok") else 1)
+
+
+def cmd_battery(args):
+    if not args:
+        sys.exit("usage: ./dlab battery <level> [c|d] [serial]")
+    level = int(args[0])
+    charging = len(args) > 1 and args[1] == "c"
+    serial = _pick_serial(args[2] if len(args) > 2 else None)
+    res = Features().set_battery(serial, level, charging)
+    print("ok" if res.get("ok") else "failed", "-", res.get("detail", ""))
+
+
+def cmd_config(args):
+    if not args:
+        sys.exit("usage: ./dlab config <avd> [key=value ...]")
+    avd = args[0]
+    pairs = args[1:]
+    if not pairs:
+        profile = get_profile(avd)
+        print(f"Hardware settings for '{avd}':")
+        for key, meta in profile.items():
+            print(f"  {meta['label']:<20} {key:<26} = {meta['value']:<12} ({meta['unit']})")
+        print("\nSet with: ./dlab config", avd, "hw.ramSize=2048M hw.cpu.ncore=4")
+        return
+    updates = {}
+    for p in pairs:
+        if "=" not in p:
+            sys.exit(f"bad pair (need key=value): {p}")
+        k, v = p.split("=", 1)
+        updates[k.strip()] = v.strip()
+    res = set_values(avd, updates)
+    if res.get("ok"):
+        print("Updated:")
+        for k, v in res["updated"].items():
+            print(f"  {k} = {v}")
+        print(res.get("note", ""))
+    else:
+        sys.exit(f"Failed: {res.get('error')}")
+
+
+def cmd_display(args):
+    if not args:
+        sys.exit("usage: ./dlab display <WxH> [dpi] [serial]")
+    spec = args[0]
+    dpi = None
+    serial_arg = None
+    rest = args[1:]
+    if rest and rest[0].isdigit():
+        dpi = int(rest[0])
+        rest = rest[1:]
+    if rest:
+        serial_arg = rest[0]
+    serial = _pick_serial(serial_arg)
+    rd = RuntimeDisplay()
+    if "x" in spec.lower():
+        w, h = spec.lower().split("x", 1)
+        r = rd.set_size(serial, int(w), int(h))
+        print("size:", r.get("detail"))
+    if dpi is not None:
+        r = rd.set_density(serial, dpi)
+        print("density:", r.get("detail"))
+    cur = rd.current(serial)
+    print("now:", cur.get("size"), "|", cur.get("density"))
+
+
+def cmd_ui(args):
+    from droidlab.server import serve
+
+    port = None
+    host = None
+    open_browser = True
+    i = 0
+    while i < len(args):
+        if args[i] == "--port" and i + 1 < len(args):
+            port = int(args[i + 1])
+            i += 2
+        elif args[i] == "--host" and i + 1 < len(args):
+            host = args[i + 1]
+            i += 2
+        elif args[i] == "--no-open":
+            open_browser = False
+            i += 1
+        else:
+            i += 1
+    serve(host=host, port=port, open_browser=open_browser)
+
+
+_COMMANDS = {
+    "doctor": cmd_doctor,
+    "devices": cmd_devices,
+    "avds": cmd_avds,
+    "images": cmd_images,
+    "launch": cmd_launch,
+    "su": cmd_su,
+    "root": cmd_root,
+    "stop": cmd_stop,
+    "create": cmd_create,
+    "delete": cmd_delete,
+    "clone": cmd_clone,
+    "snapshot": cmd_snapshot,
+    "image": cmd_image,
+    "apk": cmd_apk,
+    "gapps": cmd_gapps,
+    "proxy": cmd_proxy,
+    "ca": cmd_ca,
+    "gps": cmd_gps,
+    "battery": cmd_battery,
+    "config": cmd_config,
+    "display": cmd_display,
+    "ui": cmd_ui,
+}
+
+
+def main(argv: list[str]):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return
+    cmd = argv[0]
+    fn = _COMMANDS.get(cmd)
+    if not fn:
+        print(__doc__)
+        sys.exit(f"unknown command: {cmd}")
+    fn(argv[1:])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

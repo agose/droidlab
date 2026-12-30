@@ -1,0 +1,22 @@
+# Built su binaries (compile locally; don't commit)
+bin/su-arm64
+bin/su-x86_64
+bin/su-arm
+bin/su-x86
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Screenshots / captures
+*.png
+captures/
+
+# Proprietary Google content — DO NOT redistribute (Play Store / GApps).
+# DroidLab fetches these at runtime; they are never committed.
+assets/gapps/
+_gapps_dl/
+
+# macOS
+.DS_Store

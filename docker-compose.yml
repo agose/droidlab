@@ -1,0 +1,25 @@
+# DroidLab — app-only control plane for a host-run Android emulator.
+#
+# The emulator runs on the HOST (Android Studio / `emulator -avd ...`). This
+# container runs the DroidLab UI and drives the emulator through the host's adb
+# server. See docker/README.md for the one-time host adb setup.
+
+services:
+  droidlab:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: droidlab:latest
+    container_name: droidlab
+    ports:
+      - "8777:8777"
+    environment:
+      - DROIDLAB_HOST=0.0.0.0
+      - DROIDLAB_PORT=8777
+      # Drive the Android emulator via the adb server running on the HOST.
+      # On Docker Desktop (macOS/Windows) host.docker.internal resolves to the host.
+      - ADB_SERVER_SOCKET=tcp:host.docker.internal:5037
+    # Needed on Linux hosts so host.docker.internal resolves; harmless on Desktop.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped

@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>DroidLab</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">◈</span>
+    <span class="name">DroidLab</span>
+    <span class="tag">Android emulator launchpad</span>
+  </div>
+  <div class="top-right">
+    <div class="env" id="env">checking SDK…</div>
+    <button class="btn ghost sm" id="console-toggle" onclick="toggleConsole()">Console ▸</button>
+  </div>
+</header>
+
+<div class="app console-open">
+  <!-- Sidebar navigation -->
+  <nav class="sidebar">
+    <button class="nav active" data-view="devices" onclick="showView('devices')">
+      <span class="nav-ico">▤</span> Devices
+    </button>
+    <button class="nav" data-view="images" onclick="showView('images')">
+      <span class="nav-ico">⬇</span> Images
+    </button>
+    <div class="sidebar-foot">
+      <div class="dot-row"><span class="dot" id="dot-sdk"></span> SDK</div>
+      <div class="ver">v<span id="ver">–</span></div>
+    </div>
+  </nav>
+
+  <!-- Main content -->
+  <main class="content">
+    <!-- ================= DEVICES VIEW ================= -->
+    <section id="view-devices" class="view active">
+      <div class="view-head">
+        <h1>Devices</h1>
+        <div class="view-actions">
+          <button class="btn ghost sm" onclick="refreshAll()">↻ Refresh</button>
+          <button class="btn" onclick="openCreate()">＋ New device</button>
+        </div>
+      </div>
+
+      <div id="device-cards" class="cards"></div>
+
+      <!-- Device control dashboard (shown when a running device is selected) -->
+      <section id="device-dash" class="dash" style="display:none">
+        <div class="dash-head">
+          <div>
+            <div class="kicker">Now controlling</div>
+            <div id="sel-serial" class="serial">—</div>
+          </div>
+          <div id="sel-badges" class="badges"></div>
+        </div>
+
+        <div class="tabs">
+          <button class="tab active" data-tab="root" onclick="showTab('root')">Root</button>
+          <button class="tab" data-tab="controls" onclick="showTab('controls')">Controls</button>
+        </div>
+
+        <div class="tab-body">
+          <!-- Root -->
+          <div id="tab-root" class="tabpane active">
+            <div class="root-panel">
+              <div class="root-head">
+                <h2>Root toggle</h2>
+                <div id="root-light" class="light off">OFF</div>
+              </div>
+              <p class="note">
+                Genymotion-style: enabling <em>installs</em> an <code>su</code> binary into
+                <code>/system</code>; disabling <em>physically removes</em> it from every path.
+              </p>
+              <div class="root-controls">
+                <label class="switch">
+                  <input type="checkbox" id="root-switch" onchange="onToggleRoot(this.checked)" />
+                  <span class="slider"></span>
+                </label>
+                <span class="switch-label" id="root-state-text">Root disabled</span>
+                <span style="flex:1"></span>
+                <button class="btn ghost sm" onclick="rootStatus()">Status</button>
+                <button class="btn ghost sm" onclick="rootVerify()">Verify detector</button>
+              </div>
+              <div id="root-detail" class="detail"></div>
+            </div>
+          </div>
+
+          <!-- Controls -->
+          <div id="tab-controls" class="tabpane">
+            <div class="widgets">
+              <div class="widget">
+                <h3><span class="ico">⌖</span> GPS location</h3>
+                <div class="row">
+                  <div class="field"><label>Latitude</label><input id="gps-lat" value="-6.2088" /></div>
+                  <div class="field"><label>Longitude</label><input id="gps-lon" value="106.8456" /></div>
+                </div>
+                <button class="btn sm block" onclick="injectGps()">Set location</button>
+              </div>
+              <div class="widget">
+                <h3><span class="ico">▮</span> Battery</h3>
+                <div class="row">
+                  <div class="field"><label>Level <span class="unit">%</span></label>
+                    <input id="bat-level" type="number" min="0" max="100" value="50" /></div>
+                  <div class="field"><label>State</label>
+                    <select id="bat-charging">
+                      <option value="false">Discharging</option>
+                      <option value="true">Charging</option>
+                    </select></div>
+                </div>
+                <button class="btn sm block" onclick="setBattery()">Apply</button>
+              </div>
+              <div class="widget">
+                <h3><span class="ico">✉</span> SMS</h3>
+                <div class="field"><label>From number</label><input id="sms-num" value="+6281234567" /></div>
+                <div class="field"><label>Message</label><input id="sms-msg" value="hello from DroidLab" /></div>
+                <button class="btn sm block" onclick="sendSms()">Send SMS</button>
+              </div>
+              <div class="widget">
+                <h3><span class="ico">⇅</span> Network &amp; rotation</h3>
+                <div class="row">
+                  <div class="field"><label>Network</label>
+                    <select id="net-profile">
+                      <option>full</option><option>lte</option><option>hsdpa</option>
+                      <option>umts</option><option>edge</option><option>gprs</option><option>gsm</option>
+                    </select></div>
+                  <div class="field"><label>Rotation</label>
+                    <select id="rot">
+                      <option value="0">0°</option><option value="1">90°</option>
+                      <option value="2">180°</option><option value="3">270°</option>
+                    </select></div>
+                </div>
+                <div class="btn-row">
+                  <button class="btn sm" style="flex:1" onclick="setNetwork()">Set network</button>
+                  <button class="btn sm ghost" style="flex:1" onclick="rotate()">Rotate</button>
+                </div>
+              </div>
+              <div class="widget">
+                <h3><span class="ico">#</span> Android ID</h3>
+                <div class="field"><label>16 hex chars</label><input id="aid" value="a1b2c3d4e5f60718" /></div>
+                <button class="btn sm block" onclick="setAndroidId()">Set</button>
+              </div>
+              <div class="widget widget-wide">
+                <h3><span class="ico">▶</span> Google Play Store <span class="unit">GApps</span></h3>
+                <div class="gapps-row">
+                  <div id="gapps-status" class="gapps-status">Checking…</div>
+                  <button id="gapps-install-btn" class="btn sm" onclick="installPlayStore()">Install Play Store</button>
+                </div>
+                <div id="gapps-progress" class="hint" style="display:none"></div>
+              </div>
+              <div class="widget widget-wide">
+                <h3><span class="ico">📦</span> Install APK <span class="unit">drag &amp; drop</span></h3>
+                <div id="apk-drop" class="dropzone" onclick="document.getElementById('apk-file').click()">
+                  <div class="dz-main">Drop .apk here or <span class="dz-link">browse</span></div>
+                  <div class="dz-sub">Installs to the selected device (reinstall / downgrade / test allowed)</div>
+                  <input type="file" id="apk-file" accept=".apk,.apks,.xapk" multiple hidden onchange="onApkPicked(this.files)" />
+                </div>
+                <div id="apk-progress" class="apk-progress" style="display:none">
+                  <div class="apk-bar"><div id="apk-bar-fill" class="apk-bar-fill"></div></div>
+                  <div id="apk-status" class="hint"></div>
+                </div>
+              </div>
+              <div class="widget widget-wide">
+                <h3><span class="ico">⎘</span> Clipboard <span class="unit">two-way</span></h3>
+                <div class="field">
+                  <label>Text</label>
+                  <textarea id="clip-text" rows="2" placeholder="Type to send, or Get to pull from device…"></textarea>
+                </div>
+                <div class="btn-row">
+                  <button class="btn sm" style="flex:1" onclick="sendClipboard()">↑ Send to device</button>
+                  <button class="btn sm ghost" style="flex:1" onclick="getClipboard()">↓ Get from device</button>
+                </div>
+              </div>
+              <div class="widget widget-wide">
+                <h3><span class="ico">🛡</span> HTTP proxy <span class="unit">Burp / intercept</span></h3>
+                <div class="gapps-row">
+                  <div id="proxy-status" class="gapps-status">Checking…</div>
+                  <label class="switch"><input type="checkbox" id="proxy-toggle" onchange="toggleProxy(this.checked)"><span class="slider"></span></label>
+                </div>
+                <div class="row">
+                  <div class="field"><label>Device port</label><input id="proxy-dport" value="3333" /></div>
+                  <div class="field"><label>Host port <span class="unit">Burp</span></label><input id="proxy-hport" value="8080" /></div>
+                </div>
+                <div class="hint">On = <code>adb reverse tcp:dport tcp:hport</code> + <code>settings put global http_proxy localhost:dport</code></div>
+              </div>
+              <div class="widget widget-wide">
+                <h3><span class="ico">🔐</span> Burp CA cert <span class="unit">permanent trust</span></h3>
+                <div class="gapps-row">
+                  <div id="ca-status" class="gapps-status">Checking…</div>
+                  <button id="ca-remove-btn" class="btn sm ghost" onclick="removeCa()" style="display:none">Remove</button>
+                </div>
+                <div id="ca-drop" class="dropzone" onclick="document.getElementById('ca-file').click()">
+                  <div class="dz-main">Drop Burp cert (.der / .pem / .crt / .0) or <span class="dz-link">browse</span></div>
+                  <div class="dz-sub">Permanent system CA — survives reboot, no re-apply (Android 14+: /system + zygote <code>system.certs.enabled</code>)</div>
+                  <input type="file" id="ca-file" accept=".der,.pem,.crt,.cer,.0" hidden onchange="onCaPicked(this.files)" />
+                </div>
+                <div class="hint">Trusted by normal apps/WebView. Chrome uses its own root store — not covered here. Restart the target app after installing.</div>
+                <div id="ca-progress" class="hint" style="display:none"></div>
+              </div>
+              <div class="widget">
+                <h3><span class="ico">▭</span> Live resolution</h3>
+                <div class="row">
+                  <div class="field"><label>Size <span class="unit">WxH</span></label><input id="disp-size" value="1080x2400" /></div>
+                  <div class="field"><label>Density <span class="unit">dpi</span></label><input id="disp-dpi" value="420" /></div>
+                </div>
+                <div class="btn-row">
+                  <button class="btn sm" style="flex:1" onclick="applyDisplay()">Apply live</button>
+                  <button class="btn sm ghost" style="flex:1" onclick="resetDisplay()">Reset</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+    </section>
+
+    <!-- ================= IMAGES VIEW ================= -->
+    <section id="view-images" class="view">
+      <div class="view-head"><h1>System images</h1></div>
+
+      <h2 class="section-label">Installed</h2>
+      <div id="images" class="cards"></div>
+
+      <h2 class="section-label">Download new</h2>
+      <div class="download-box">
+        <p class="note">Fetch the catalog, pick an arm64 image and download it with sdkmanager. Progress appears in the console.</p>
+        <div class="row" style="margin-top:10px">
+          <select id="remote-image"><option value="">— click Fetch —</option></select>
+          <button class="btn ghost sm" style="flex:none" onclick="fetchRemoteImages()">↻ Fetch</button>
+          <button class="btn sm" style="flex:none" onclick="installImage()">Download</button>
+        </div>
+        <div id="job-progress" class="job-progress"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Console drawer -->
+  <aside id="console" class="console-drawer open">
+    <div class="log-head">
+      <h2>Console</h2>
+      <button class="btn ghost sm" onclick="document.getElementById('log').innerHTML=''">Clear</button>
+    </div>
+    <pre id="log" class="log"></pre>
+  </aside>
+</div>
+
+<!-- ===== Create device modal ===== -->
+<div id="modal-create" class="modal-overlay" style="display:none" onclick="if(event.target===this)closeCreate()">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>New virtual device</h2>
+      <button class="modal-x" onclick="closeCreate()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>Device name</label>
+        <input id="cr-name" placeholder="e.g. pixel8_test" />
+      </div>
+      <div class="field">
+        <label>System image</label>
+        <select id="cr-image"></select>
+        <span class="hint">google_apis = rootable · playstore = locked</span>
+      </div>
+      <div class="field">
+        <label>Device profile</label>
+        <select id="cr-device"></select>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" onclick="closeCreate()">Cancel</button>
+      <button class="btn" onclick="createAvd()">Create device</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Hardware settings modal (works whether the device is on or off) ===== -->
+<div id="modal-settings" class="modal-overlay" style="display:none" onclick="if(event.target===this)closeSettings()">
+  <div class="modal modal-wide">
+    <div class="modal-head">
+      <h2>Hardware settings — <span id="settings-avd-name" class="mono-title">—</span></h2>
+      <button class="modal-x" onclick="closeSettings()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="settings-body"></div>
+    </div>
+    <div class="modal-foot">
+      <span class="hint" style="margin-right:auto">Changes apply after the next (re)start of this device.</span>
+      <button class="btn ghost" onclick="closeSettings()">Cancel</button>
+      <button class="btn" onclick="saveConfig()">Save settings</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
