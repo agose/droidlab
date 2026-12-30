@@ -37,6 +37,30 @@ feature injection, and a clean detector-simulation view.
   (NOT `google_apis_playstore` — those are `user` builds and block `adb root`)
 - Android NDK (only if you want `./dlab su build` to compile the su binary)
 
+## Install (one command — from a bare machine)
+
+The bootstrap scripts **check what's missing and install only that** (JDK, Android
+command-line tools, platform-tools, emulator, a rootable system image, NDK, and an
+AVD), **then** clone DroidLab. They set up a self-contained SDK under
+`~/android-sdk` — no system-wide changes.
+
+**macOS / Linux** (and Windows via Git Bash / WSL):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/agose/droidlab/main/setup.sh | bash
+```
+
+**Windows** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/agose/droidlab/main/setup.ps1 | iex
+```
+
+Seed prerequisites the script does **not** auto-install: `git`, `curl`/`unzip`,
+and **Python 3.9+** (needed to run DroidLab). The script tells you if one is
+missing. The emulator runs on this host — it cannot run inside Docker on
+macOS/Windows (see [`docker/README.md`](docker/README.md)).
+
 ## Quick start
 
 ```bash
