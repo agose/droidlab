@@ -81,6 +81,17 @@ Or the web UI (Genymotion-like):
 ./run.sh                      # opens http://127.0.0.1:8777
 ```
 
+Simple lifecycle control (no manual `pkill`/`nohup`):
+
+```bash
+./droidlab.sh start           # start the UI in the background + open browser
+./droidlab.sh status          # show UI + emulator state
+./droidlab.sh restart
+./droidlab.sh stop            # stop the UI (emulator keeps running)
+./droidlab.sh up              # start UI AND launch the default AVD
+./droidlab.sh down            # stop emulator AND UI
+```
+
 ## Root toggle mechanics
 
 `enable`:
