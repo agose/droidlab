@@ -62,9 +62,11 @@ function Find-JavaHome {
   return $null
 }
 
-# Returns major version for a given java home, or 0.
-function Get-JavaMajor($home) {
-  $j = Join-Path $home "bin\java.exe"
+# Returns major version for a given java home dir, or 0.
+# NOTE: param is NOT named $home — that is a read-only automatic variable in PS.
+function Get-JavaMajor($javaDir) {
+  if (-not $javaDir) { return 0 }
+  $j = Join-Path $javaDir "bin\java.exe"
   if (-not (Test-Path $j)) { return 0 }
   try {
     $line = (& $j -version 2>&1 | Select-Object -First 1)
