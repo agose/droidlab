@@ -162,9 +162,26 @@ ok "platform-tools, emulator, system image$([ "$SKIP_NDK" = 1 ] || echo ', NDK')
 # ---------- 4. AVD ----------
 if [ "$SKIP_AVD" != 1 ]; then
   step "Creating rootable AVD 'droidlab_root'"
-  echo no | "$AVDMGR" create avd -n droidlab_root \
-    -k "system-images;android-${API_LEVEL};google_apis;${IMG_ABI}" -d pixel_7 --force
-  ok "AVD 'droidlab_root' ready"
+  PKG="system-images;android-${API_LEVEL};google_apis;${IMG_ABI}"
+  # Try a few device profiles (older cmdline-tools may lack newer ones like
+  # pixel_7), then fall back to the default device. Non-fatal: if it all fails,
+  # the clone still proceeds and the AVD can be made from the UI. `echo no`
+  # answers the "custom hardware profile?" prompt; wrapped to survive SIGPIPE.
+  avd_try() {
+    set +e +o pipefail
+    echo no | "$AVDMGR" create avd -n droidlab_root -k "$PKG" "$@" --force >/tmp/dl-avd.log 2>&1
+    local rc=${PIPESTATUS[1]}
+    set -e -o pipefail
+    return "$rc"
+  }
+  made=0
+  for dev in "${DROIDLAB_DEVICE:-pixel_7}" pixel_6 pixel; do
+    if avd_try -d "$dev"; then ok "AVD 'droidlab_root' ready (device: $dev)"; made=1; break; fi
+  done
+  if [ "$made" != 1 ]; then
+    if avd_try; then ok "AVD 'droidlab_root' ready (default device)"
+    else warn "could not create AVD automatically — make one in the UI ($(tail -1 /tmp/dl-avd.log 2>/dev/null))"; fi
+  fi
 fi
 
 # ---------- 5. clone DroidLab ----------
