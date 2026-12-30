@@ -62,17 +62,34 @@ function Find-JavaHome {
   return $null
 }
 
+# Returns major version for a given java home, or 0.
+function Get-JavaMajor($home) {
+  $j = Join-Path $home "bin\java.exe"
+  if (-not (Test-Path $j)) { return 0 }
+  try {
+    $line = (& $j -version 2>&1 | Select-Object -First 1)
+    return [int]($line -replace '.*version "([0-9]+).*','$1')
+  } catch { return 0 }
+}
+
 Step "Checking JDK (need 17+)"
 $JavaHome = $null
 
-# 1) Already-usable system java?
-if (Have java) {
-  $jv = 0
-  try { $jv = [int](((java -version 2>&1 | Select-Object -First 1) -replace '.*version "([0-9]+).*','$1')) } catch { $jv = 0 }
-  if ($jv -ge 17) { $JavaHome = Split-Path (Split-Path (Get-Command java).Source); Ok "system java $jv" }
+# 1) Respect an existing JAVA_HOME (how Temurin/winget installs are usually found).
+if ($env:JAVA_HOME -and (Get-JavaMajor $env:JAVA_HOME) -ge 17) {
+  $JavaHome = $env:JAVA_HOME; Ok "using JAVA_HOME ($JavaHome)"
 }
 
-# 2) A JDK this script downloaded previously?
+# 2) java on PATH — resolve its REAL home via -XshowSettings (survives PATH shims).
+if (-not $JavaHome -and (Have java)) {
+  try {
+    $jh = ((& java -XshowSettings:properties -version 2>&1 |
+            Select-String 'java\.home') -replace '.*java\.home\s*=\s*','').Trim()
+    if ($jh -and (Get-JavaMajor $jh) -ge 17) { $JavaHome = $jh; Ok "found system JDK ($JavaHome)" }
+  } catch { }
+}
+
+# 3) A JDK this script downloaded previously?
 if (-not $JavaHome) { $JavaHome = Find-JavaHome; if ($JavaHome) { Ok "using JDK at $JavaHome" } }
 
 # 3) Download Temurin.
