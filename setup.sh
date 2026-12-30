@@ -6,11 +6,14 @@
 #   2. Check each prerequisite and install ONLY what is missing:
 #        - JDK (Temurin 21, downloaded to the SDK dir — no system change)
 #        - Android command-line tools (sdkmanager / avdmanager)
-#        - platform-tools (adb), emulator, a rootable system image
+#        - platform-tools (adb), emulator
 #        - NDK (so `./dlab su build` can compile su) unless SKIP_NDK=1
-#        - a rootable AVD named "droidlab_root"
 #   3. THEN git-clone DroidLab itself.
 #   4. Print exactly how to launch it.
+#
+# By design it does NOT download a system image or create an AVD — you do that
+# from the DroidLab UI (Images tab -> download; Add device -> create) after it
+# launches. To also do them here in one shot, set WITH_IMAGE=1.
 #
 # One-liner (after the repo is public):
 #   curl -fsSL https://raw.githubusercontent.com/agose/droidlab/main/setup.sh | bash
@@ -27,9 +30,10 @@
 # Overridable with env vars:
 #   ANDROID_HOME   SDK location           (default: $HOME/android-sdk)
 #   DROIDLAB_DIR   where to clone DroidLab (default: $HOME/droidlab)
-#   DROIDLAB_API   Android API level       (default: 35)
+#   DROIDLAB_API   Android API level       (default: 35; only with WITH_IMAGE=1)
+#   WITH_IMAGE=1   also download a system image AND create the AVD here
+#                  (default: do those from the DroidLab UI instead)
 #   SKIP_NDK=1     skip the (large) NDK download
-#   SKIP_AVD=1     skip creating the AVD
 
 set -euo pipefail
 
@@ -40,7 +44,6 @@ INSTALL_DIR="${DROIDLAB_DIR:-$HOME/droidlab}"
 API_LEVEL="${DROIDLAB_API:-35}"
 NDK_VERSION="${NDK_VERSION:-26.1.10909125}"
 SKIP_NDK="${SKIP_NDK:-0}"
-SKIP_AVD="${SKIP_AVD:-0}"
 JDK_FEATURE="21"
 
 # ---------- pretty logging ----------
@@ -150,17 +153,18 @@ step "Accepting SDK licenses"
 sdkm --licenses >/dev/null 2>&1 || true
 ok "licenses accepted"
 
-PKGS=("platform-tools" "emulator" "system-images;android-${API_LEVEL};google_apis;${IMG_ABI}")
+PKGS=("platform-tools" "emulator")
 [ "$SKIP_NDK" = 1 ] || PKGS+=("ndk;${NDK_VERSION}")
+[ "${WITH_IMAGE:-0}" = 1 ] && PKGS+=("system-images;android-${API_LEVEL};google_apis;${IMG_ABI}")
 step "Installing SDK packages (this downloads a few hundred MB)"
 for p in "${PKGS[@]}"; do
   printf "  - %s\n" "$p"
 done
 sdkm "${PKGS[@]}" || die "sdkmanager failed to install packages"
-ok "platform-tools, emulator, system image$([ "$SKIP_NDK" = 1 ] || echo ', NDK') installed"
+ok "SDK tools installed (download a system image from the DroidLab UI)"
 
 # ---------- 4. AVD ----------
-if [ "$SKIP_AVD" != 1 ]; then
+if [ "${WITH_IMAGE:-0}" = 1 ]; then
   step "Creating rootable AVD 'droidlab_root'"
   PKG="system-images;android-${API_LEVEL};google_apis;${IMG_ABI}"
   # Try a few device profiles (older cmdline-tools may lack newer ones like
@@ -209,5 +213,10 @@ Next steps:
   cd "$INSTALL_DIR"
   ./dlab doctor        # should show all OK
   ./dlab su build      # compile su (uses the NDK just installed)
-  ./run.sh             # open http://127.0.0.1:8777, then Launch 'droidlab_root'
+  ./droidlab.sh start  # open http://127.0.0.1:8777
+
+Then, inside DroidLab (http://127.0.0.1:8777):
+  1. Images tab   -> download a system image (e.g. android-35 google_apis ${IMG_ABI})
+  2. Add device   -> create an AVD from that image
+  3. Start the device, then use root / CA / proxy.
 EOF
