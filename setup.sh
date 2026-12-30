@@ -61,6 +61,17 @@ fetch() { # url -> stdout
   elif have wget; then wget -qO- "$1"
   else die "need 'curl' or 'wget' installed"; fi
 }
+# Run sdkmanager feeding "y" to any prompt. `yes` dies with SIGPIPE when
+# sdkmanager closes the pipe; under `set -e -o pipefail` that would abort the
+# whole script, so we neutralise pipefail/errexit here and return sdkmanager's
+# own exit code (PIPESTATUS[1]), not yes's.
+sdkm() {
+  set +e +o pipefail
+  yes | "$SDKMGR" --sdk_root="$SDK_ROOT" "$@"
+  local rc=${PIPESTATUS[1]}
+  set -e -o pipefail
+  return "$rc"
+}
 
 # ---------- 0. base tools ----------
 step "Checking base tools"
@@ -136,7 +147,7 @@ export ANDROID_HOME="$SDK_ROOT"
 
 # ---------- 3. licenses + packages ----------
 step "Accepting SDK licenses"
-yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+sdkm --licenses >/dev/null 2>&1 || true
 ok "licenses accepted"
 
 PKGS=("platform-tools" "emulator" "system-images;android-${API_LEVEL};google_apis;${IMG_ABI}")
@@ -145,7 +156,7 @@ step "Installing SDK packages (this downloads a few hundred MB)"
 for p in "${PKGS[@]}"; do
   printf "  - %s\n" "$p"
 done
-yes | "$SDKMGR" --sdk_root="$SDK_ROOT" "${PKGS[@]}"
+sdkm "${PKGS[@]}" || die "sdkmanager failed to install packages"
 ok "platform-tools, emulator, system image$([ "$SKIP_NDK" = 1 ] || echo ', NDK') installed"
 
 # ---------- 4. AVD ----------
