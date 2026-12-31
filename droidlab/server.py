@@ -19,9 +19,9 @@ from .config import WEB_DIR, load_settings
 from .emulator import Emulators
 from .features import Features
 from .gapps import GApps
-from .jobs import job_status, list_jobs, start_fn_job, start_job
+from .jobs import job_status, list_jobs, start_fn_job
 from .rootctl import RootControl
-from .sdk import discover, find_java_home, tool_env
+from .sdk import discover, find_java_home, install_image
 from . import store
 from .subuild import build_su, list_su_binaries
 
@@ -268,9 +268,8 @@ class _Handler(BaseHTTPRequestHandler):
             if route == "/api/snapshot/delete":
                 return self._json(Emulators().snapshot_delete(serial, body["name"]))
             if route == "/api/image/install":
-                sdkm = str(discover().require("sdkmanager"))
                 pkg = body["image"]
-                jid = start_job(f'yes | "{sdkm}" "{pkg}"', f"download {pkg}", env=tool_env())
+                jid = start_fn_job(lambda log, pkg=pkg: install_image(pkg, log), f"download {pkg}")
                 return self._json({"ok": True, "job": jid})
             if route == "/api/gapps/status":
                 return self._json(GApps().status(serial))

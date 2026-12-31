@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import platform
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -89,6 +90,45 @@ def tool_env() -> dict:
         env["JAVA_HOME"] = jh
         env["PATH"] = str(Path(jh) / "bin") + os.pathsep + env.get("PATH", "")
     return env
+
+
+def install_image(pkg: str, log) -> dict:
+    """Install an SDK package (e.g. a system image) via sdkmanager.
+
+    Cross-platform: on Windows sdkmanager is a .bat and must be launched through
+    cmd (a bare Popen of a .bat/.cmd raises WinError 2/193). Streams combined
+    output to `log` and auto-accepts licenses via stdin (replaces the old
+    POSIX-only `yes | sdkmanager` shell job that failed on Windows for lack of
+    /bin/bash)."""
+    sdkm = str(discover().require("sdkmanager"))
+    argv = [sdkm, pkg]
+    if platform.system() == "Windows" and sdkm.lower().endswith((".bat", ".cmd")):
+        argv = ["cmd", "/c", *argv]
+    log(f"Installing {pkg} …")
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=tool_env(),
+        )
+    except OSError as e:
+        return {"ok": False, "detail": f"cannot launch sdkmanager: {e}"}
+    try:  # accept any license prompts, then signal EOF
+        proc.stdin.write("y\n" * 50)
+        proc.stdin.flush()
+        proc.stdin.close()
+    except (OSError, ValueError):
+        pass
+    for line in proc.stdout:  # type: ignore[union-attr]
+        line = line.rstrip()
+        if line:
+            log(line)
+    proc.wait()
+    ok = proc.returncode == 0
+    return {"ok": ok, "detail": "done" if ok else f"sdkmanager exit {proc.returncode}"}
 
 
 @dataclass
